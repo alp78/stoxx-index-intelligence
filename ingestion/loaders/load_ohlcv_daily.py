@@ -1,4 +1,4 @@
-"""Loads price history JSON into bronze.price_history. Strategy: merge (insert missing only)."""
+"""Loads daily OHLCV JSON into per-index bronze OHLCV tables. Strategy: merge (insert missing only)."""
 
 import json
 import sys
@@ -7,9 +7,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from db import get_connection
 
+TABLES = {
+    "euro_stoxx": "bronze.eurostoxx50_ohlcv",
+    "stoxx_usa": "bronze.stoxxusa50_ohlcv"
+}
+
 
 def load(json_file, index_name):
-    print(f"\n--- Loading price history: {index_name} ---")
+    table = TABLES[index_name]
+    print(f"\n--- Loading daily OHLCV: {table} ---")
 
     with open(json_file, 'r', encoding='utf-8') as f:
         records = json.load(f)
@@ -17,11 +23,10 @@ def load(json_file, index_name):
     conn = get_connection()
     cursor = conn.cursor()
 
-    # Get existing (symbol, date) pairs for this index to skip duplicates
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT symbol, CONVERT(VARCHAR(10), date, 120)
-        FROM bronze.price_history WHERE _index = ?
-    """, index_name)
+        FROM {table}
+    """)
     existing = set((row[0], row[1]) for row in cursor.fetchall())
 
     inserted = 0
@@ -37,22 +42,18 @@ def load(json_file, index_name):
             skipped += 1
             continue
 
-        cursor.execute("""
-            INSERT INTO bronze.price_history (
-                _index, symbol, date, [open], high, low, [close],
+        cursor.execute(f"""
+            INSERT INTO {table} (
+                symbol, date, [open], high, low, [close],
                 adj_close, volume, dividends, stock_splits
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-            index_name, symbol, date,
+            symbol, date,
             rec.get("open"), rec.get("high"), rec.get("low"), rec.get("close"),
             rec.get("adj_close"), rec.get("volume"),
             rec.get("dividends"), rec.get("stock_splits")
         )
         inserted += 1
-
-        if inserted % 10000 == 0:
-            conn.commit()
-            print(f"  {inserted:>8} inserted...", end="\r")
 
     conn.commit()
     cursor.close()
@@ -63,5 +64,5 @@ def load(json_file, index_name):
 if __name__ == "__main__":
     history_dir = Path(__file__).resolve().parent.parent.parent / "data" / "history"
 
-    load(history_dir / "euro_stoxx_50_price_history.json", "euro_stoxx")
-    load(history_dir / "stoxx_usa_50_price_history.json", "stoxx_usa")
+    load(history_dir / "eurostoxx50_ohlcv_daily.json", "euro_stoxx")
+    load(history_dir / "stoxxusa50_ohlcv_daily.json", "stoxx_usa")

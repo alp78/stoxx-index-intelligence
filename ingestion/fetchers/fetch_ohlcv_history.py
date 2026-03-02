@@ -80,12 +80,12 @@ if __name__ == "__main__":
     
     # Process Euro Index
     fetch_time_series_history(
-        reg_file=stage_dir / "euro_stoxx_50.json", 
-        output_file=history_dir / "euro_stoxx_50_price_history.json"
+        reg_file=stage_dir / "eurostoxx50_dim.json",
+        output_file=history_dir / "eurostoxx50_ohlcv_history.json"
     )
-    
+
     # Process USA Index
     fetch_time_series_history(
-        reg_file=stage_dir / "stoxx_usa_50.json", 
-        output_file=history_dir / "stoxx_usa_50_price_history.json"
+        reg_file=stage_dir / "stoxxusa50_dim.json",
+        output_file=history_dir / "stoxxusa50_ohlcv_history.json"
     )

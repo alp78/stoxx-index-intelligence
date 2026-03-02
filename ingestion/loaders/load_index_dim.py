@@ -1,4 +1,4 @@
-"""Loads dimension JSON into bronze.dimensions. Strategy: truncate & reload per index."""
+"""Loads dimension JSON into bronze.index_dim. Strategy: truncate & reload per index."""
 
 import json
 import sys
@@ -17,7 +17,7 @@ def load(json_file, index_name):
     conn = get_connection()
     cursor = conn.cursor()
 
-    cursor.execute("DELETE FROM bronze.dimensions WHERE _index = ?", index_name)
+    cursor.execute("DELETE FROM bronze.index_dim WHERE _index = ?", index_name)
 
     for rec in records:
         symbol = rec.get("symbol")
@@ -25,7 +25,7 @@ def load(json_file, index_name):
             continue
 
         cursor.execute("""
-            INSERT INTO bronze.dimensions (
+            INSERT INTO bronze.index_dim (
                 _index, symbol, long_name, short_name, sector, sector_key,
                 industry, industry_key, country, city, website,
                 long_business_summary, exchange, full_exchange_name,
@@ -55,5 +55,5 @@ def load(json_file, index_name):
 if __name__ == "__main__":
     stage_dir = Path(__file__).resolve().parent.parent.parent / "data" / "stage"
 
-    load(stage_dir / "euro_stoxx_50.json", "euro_stoxx")
-    load(stage_dir / "stoxx_usa_50.json", "stoxx_usa")
+    load(stage_dir / "eurostoxx50_dim.json", "euro_stoxx")
+    load(stage_dir / "stoxxusa50_dim.json", "stoxx_usa")

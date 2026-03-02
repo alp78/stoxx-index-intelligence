@@ -1,4 +1,4 @@
-"""Loads quarterly signals JSON into bronze.quarterly_signals. Strategy: append."""
+"""Loads quarterly signals JSON into bronze.signals_quarterly. Strategy: append."""
 
 import json
 import sys
@@ -28,7 +28,7 @@ def load(json_file, index_name):
         gov = rec.get("governance", {})
 
         cursor.execute("""
-            INSERT INTO bronze.quarterly_signals (
+            INSERT INTO bronze.signals_quarterly (
                 _index, symbol, as_of_date,
                 gross_margins, operating_margins, return_on_equity,
                 revenue_growth, earnings_growth,
@@ -62,5 +62,5 @@ def load(json_file, index_name):
 if __name__ == "__main__":
     signals_dir = Path(__file__).resolve().parent.parent.parent / "data" / "stage"
 
-    load(signals_dir / "euro_stoxx_50_quarter_signals.json", "euro_stoxx")
-    load(signals_dir / "stoxx_usa_50_quarter_signals.json", "stoxx_usa")
+    load(signals_dir / "eurostoxx50_signals_quarterly.json", "euro_stoxx")
+    load(signals_dir / "stoxxusa50_signals_quarterly.json", "stoxx_usa")

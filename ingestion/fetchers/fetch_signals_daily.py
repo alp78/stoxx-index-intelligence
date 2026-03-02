@@ -83,12 +83,12 @@ if __name__ == "__main__":
     
     # Track 2: Market Signals - Euro Index
     fetch_daily_signals(
-        reg_file=stage_dir / "euro_stoxx_50.json", 
-        output_file=signals_dir / "euro_stoxx_50_daily_signals.json"
+        reg_file=stage_dir / "eurostoxx50_dim.json",
+        output_file=signals_dir / "eurostoxx50_signals_daily.json"
     )
-    
+
     # Track 2: Market Signals - USA Index
     fetch_daily_signals(
-        reg_file=stage_dir / "stoxx_usa_50.json", 
-        output_file=signals_dir / "stoxx_usa_50_daily_signals.json"
+        reg_file=stage_dir / "stoxxusa50_dim.json",
+        output_file=signals_dir / "stoxxusa50_signals_daily.json"
     )

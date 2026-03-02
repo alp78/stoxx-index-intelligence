@@ -1,4 +1,4 @@
-"""Loads daily signals JSON into bronze.daily_signals. Strategy: append."""
+"""Loads daily signals JSON into bronze.signals_daily. Strategy: append."""
 
 import json
 import sys
@@ -28,7 +28,7 @@ def load(json_file, index_name):
         ss = rec.get("sentiment_signals", {})
 
         cursor.execute("""
-            INSERT INTO bronze.daily_signals (
+            INSERT INTO bronze.signals_daily (
                 _index, symbol, timestamp,
                 current_price, forward_pe, price_to_book, ev_to_ebitda,
                 dividend_yield, market_cap, beta,
@@ -57,5 +57,5 @@ def load(json_file, index_name):
 if __name__ == "__main__":
     signals_dir = Path(__file__).resolve().parent.parent.parent / "data" / "stage"
 
-    load(signals_dir / "euro_stoxx_50_daily_signals.json", "euro_stoxx")
-    load(signals_dir / "stoxx_usa_50_daily_signals.json", "stoxx_usa")
+    load(signals_dir / "eurostoxx50_signals_daily.json", "euro_stoxx")
+    load(signals_dir / "stoxxusa50_signals_daily.json", "stoxx_usa")

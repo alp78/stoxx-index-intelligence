@@ -174,22 +174,22 @@ if __name__ == "__main__":
     if "--discover" in sys.argv:
         # Run hourly: ranks all 50 per index by activity, saves top 10 each
         discover_pulse_tickers(
-            reg_file=stage_dir / "euro_stoxx_50.json",
-            output_file=pulse_dir / "euro_stoxx_10_tickers.json"
+            reg_file=stage_dir / "eurostoxx50_dim.json",
+            output_file=pulse_dir / "eurostoxx50_tickers.json"
         )
         discover_pulse_tickers(
-            reg_file=stage_dir / "stoxx_usa_50.json",
-            output_file=pulse_dir / "stoxx_usa_10_tickers.json"
+            reg_file=stage_dir / "stoxxusa50_dim.json",
+            output_file=pulse_dir / "stoxxusa50_tickers.json"
         )
     else:
         # Run every minute: fetches pulse for the pre-discovered 20 tickers
         fetch_pulse(
-            ticker_file=pulse_dir / "euro_stoxx_10_tickers.json",
-            output_file=pulse_dir / "euro_stoxx_10_pulse.json",
+            ticker_file=pulse_dir / "eurostoxx50_tickers.json",
+            output_file=pulse_dir / "eurostoxx50_pulse.json",
             index_name="EURO STOXX 10"
         )
         fetch_pulse(
-            ticker_file=pulse_dir / "stoxx_usa_10_tickers.json",
-            output_file=pulse_dir / "stoxx_usa_10_pulse.json",
+            ticker_file=pulse_dir / "stoxxusa50_tickers.json",
+            output_file=pulse_dir / "stoxxusa50_pulse.json",
             index_name="STOXX USA 10"
         )

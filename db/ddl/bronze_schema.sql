@@ -1,5 +1,6 @@
 -- ============================================================================
--- Bronze = raw data, 1:1 with source JSON, append-only
+-- Bronze schema: Create ESG database and bronze layer
+-- Bronze = raw data, 1:1 with source JSON
 -- ============================================================================
 
 -- Create database
@@ -16,9 +17,9 @@ IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = 'bronze')
 GO
 
 -- ============================================================================
--- 1. Dimensions (source: data/stage/*_50.json, refreshed yearly)
+-- 1. Index Dimensions (source: data/stage/*_dim.json, refreshed yearly)
 -- ============================================================================
-CREATE TABLE bronze.dimensions (
+CREATE TABLE bronze.index_dim (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
     _index                  VARCHAR(20)     NOT NULL,   -- euro_stoxx / stoxx_usa
     _ingested_at            DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -48,11 +49,10 @@ CREATE TABLE bronze.dimensions (
 GO
 
 -- ============================================================================
--- 2. Price History (source: data/history/*_price_history.json, seeded once)
+-- 2. OHLCV - Euro Stoxx 50 (source: data/history/eurostoxx50_ohlcv_history.json)
 -- ============================================================================
-CREATE TABLE bronze.price_history (
+CREATE TABLE bronze.eurostoxx50_ohlcv (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
-    _index                  VARCHAR(20)     NOT NULL,
     _ingested_at            DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
 
     symbol                  VARCHAR(20)     NOT NULL,
@@ -68,14 +68,38 @@ CREATE TABLE bronze.price_history (
 );
 GO
 
-CREATE INDEX IX_bronze_price_history_symbol_date
-    ON bronze.price_history (symbol, date);
+CREATE INDEX IX_bronze_eurostoxx50_ohlcv_symbol_date
+    ON bronze.eurostoxx50_ohlcv (symbol, date);
 GO
 
 -- ============================================================================
--- 3. Daily Signals (source: data/signals/*_daily_signals.json, refreshed daily)
+-- 3. OHLCV - Stoxx USA 50 (source: data/history/stoxxusa50_ohlcv_history.json)
 -- ============================================================================
-CREATE TABLE bronze.daily_signals (
+CREATE TABLE bronze.stoxxusa50_ohlcv (
+    id                      INT IDENTITY(1,1) PRIMARY KEY,
+    _ingested_at            DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
+
+    symbol                  VARCHAR(20)     NOT NULL,
+    date                    DATE            NOT NULL,
+    [open]                  FLOAT,
+    high                    FLOAT,
+    low                     FLOAT,
+    [close]                 FLOAT,
+    adj_close               FLOAT,
+    volume                  BIGINT,
+    dividends               FLOAT,
+    stock_splits            FLOAT
+);
+GO
+
+CREATE INDEX IX_bronze_stoxxusa50_ohlcv_symbol_date
+    ON bronze.stoxxusa50_ohlcv (symbol, date);
+GO
+
+-- ============================================================================
+-- 4. Daily Signals (source: data/stage/*_signals_daily.json, refreshed daily)
+-- ============================================================================
+CREATE TABLE bronze.signals_daily (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
     _index                  VARCHAR(20)     NOT NULL,
     _ingested_at            DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -108,14 +132,14 @@ CREATE TABLE bronze.daily_signals (
 );
 GO
 
-CREATE INDEX IX_bronze_daily_signals_symbol_ts
-    ON bronze.daily_signals (symbol, timestamp);
+CREATE INDEX IX_bronze_signals_daily_symbol_ts
+    ON bronze.signals_daily (symbol, timestamp);
 GO
 
 -- ============================================================================
--- 4. Quarterly Signals (source: data/signals/*_quarter_signals.json, refreshed quarterly)
+-- 5. Quarterly Signals (source: data/stage/*_signals_quarterly.json, refreshed quarterly)
 -- ============================================================================
-CREATE TABLE bronze.quarterly_signals (
+CREATE TABLE bronze.signals_quarterly (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
     _index                  VARCHAR(20)     NOT NULL,
     _ingested_at            DATETIME2       NOT NULL DEFAULT SYSUTCDATETIME(),
@@ -151,12 +175,12 @@ CREATE TABLE bronze.quarterly_signals (
 );
 GO
 
-CREATE INDEX IX_bronze_quarterly_signals_symbol_date
-    ON bronze.quarterly_signals (symbol, as_of_date);
+CREATE INDEX IX_bronze_signals_quarterly_symbol_date
+    ON bronze.signals_quarterly (symbol, as_of_date);
 GO
 
 -- ============================================================================
--- 5. Pulse (source: data/pulse/*_pulse.json, refreshed every minute)
+-- 6. Pulse (source: data/pulse/*_pulse.json, refreshed every minute)
 -- ============================================================================
 CREATE TABLE bronze.pulse (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
@@ -194,7 +218,7 @@ CREATE INDEX IX_bronze_pulse_symbol_ts
 GO
 
 -- ============================================================================
--- 6. Pulse Tickers (source: data/pulse/*_tickers.json, refreshed hourly)
+-- 7. Pulse Tickers (source: data/pulse/*_tickers.json, refreshed hourly)
 -- ============================================================================
 CREATE TABLE bronze.pulse_tickers (
     id                      INT IDENTITY(1,1) PRIMARY KEY,
@@ -214,6 +238,26 @@ GO
 
 CREATE INDEX IX_bronze_pulse_tickers_discovered
     ON bronze.pulse_tickers (discovered_at, _index);
+GO
+
+-- ============================================================================
+-- 8. Trading Calendar (source: exchange_calendars library, populated on seed)
+-- ============================================================================
+CREATE TABLE bronze.trading_calendar (
+    date                    DATE            NOT NULL,
+    exchange_code           VARCHAR(10)     NOT NULL,   -- yfinance code: AMS, PAR, NMS, etc.
+    xc_code                 VARCHAR(10)     NOT NULL,   -- exchange_calendars code: XAMS, XPAR, etc.
+    year                    SMALLINT        NOT NULL,
+    quarter                 TINYINT         NOT NULL,   -- 1-4
+    month                   TINYINT         NOT NULL,   -- 1-12
+    week_of_year            TINYINT         NOT NULL,
+    day_of_week             TINYINT         NOT NULL,   -- 0=Mon, 6=Sun
+    is_trading_day          BIT             NOT NULL,
+    is_month_end            BIT             NOT NULL,   -- last trading day of the month
+    is_quarter_end          BIT             NOT NULL,   -- last trading day of the quarter
+
+    CONSTRAINT PK_trading_calendar PRIMARY KEY (date, exchange_code)
+);
 GO
 
 PRINT 'Bronze layer created successfully.';
