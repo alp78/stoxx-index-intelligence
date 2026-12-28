@@ -1,28 +1,47 @@
 # STOXX Index Intelligence
 
-A cloud-native data platform that tracks the **Euro STOXX 50**, **STOXX Asia/Pacific 50** and **STOXX USA 50** equity indices. Market data is fetched via [yfinance](https://github.com/ranaroussi/yfinance), transformed through a three-layer medallion database (SQL Server on a self-hosted GCE VM), and surfaced in an interactive Blazor/C# dashboard running on Cloud Run. A Python pipeline handles ingestion and scoring, orchestrated by Apache Airflow on a GCE VM. All components are containerized with Docker: the pipeline and dashboard are built as images, pushed to Artifact Registry, and deployed to Cloud Run via GitHub Actions. Locally, `docker-compose` runs the full stack including a SQL Server instance for development. Infrastructure is provisioned with Terraform, and Datadog provides end-to-end observability across metrics, logs and APM traces.
+STOXX Index Intelligence is a data platform on Google Cloud that tracks three equity indices:
+
+- Euro STOXX 50
+- STOXX Asia/Pacific 50
+- STOXX USA 50
+
+A Python pipeline fetches market data with [yfinance](https://github.com/ranaroussi/yfinance), transforms it in a SQL Server database with three medallion layers and computes scores. Apache Airflow schedules the pipeline. A Blazor dashboard in C# displays the results.
+
+The pipeline and the dashboard are built as Docker images, pushed to Artifact Registry and deployed to Cloud Run by GitHub Actions. `docker-compose` runs the full stack locally, with a SQL Server instance for development. Terraform provisions the infrastructure, and Datadog collects metrics, logs and traces.
 
 ---
 
 ## Architecture
 
-The platform is composed of four main subsystems:
+The platform has four main subsystems.
 
-| Layer | Technology | Role |
-|-------|-----------|------|
-| **Ingestion & Transform** | Python 3.12, pandas, pyodbc | Fetch market data, load into SQL, compute scores |
-| **Orchestration** | Apache Airflow on GCE | Schedule and trigger pipeline runs |
-| **Database** | SQL Server 2022 on GCE VM | Store raw, cleaned and analytics-ready data |
-| **Dashboard** | Blazor Server (.NET 9), C# | Interactive UI with real-time updates via SignalR |
+**Ingestion and transformation**
 
-Supporting infrastructure:
+- Python 3.12, pandas and pyodbc
+- Fetches market data, loads it into SQL Server and computes scores
 
-| Concern | Technology | Role |
-|---------|-----------|------|
-| **Cloud** | GCP (europe-west1) | Compute, networking, self-hosted SQL |
-| **IaC** | Terraform | Provision and manage all GCP resources |
-| **CI/CD** | GitHub Actions + Cloud Build | Build Docker images, deploy to Cloud Run |
-| **Observability** | Datadog Agent 7, ddtrace | APM traces, metrics, structured logs |
+**Orchestration**
+
+- Apache Airflow on a Compute Engine VM
+- Schedules and triggers the pipeline runs
+
+**Database**
+
+- SQL Server 2022 on a Compute Engine VM
+- Stores raw, cleaned and analytics-ready data
+
+**Dashboard**
+
+- Blazor Server (.NET 9) in C#
+- Displays the data, with updates through SignalR
+
+The supporting infrastructure has four parts:
+
+- **Cloud:** Google Cloud, region `europe-west1`
+- **Infrastructure as code:** Terraform
+- **Deployment:** GitHub Actions, which builds the Docker images and deploys them to Cloud Run
+- **Observability:** Datadog Agent 7 and `ddtrace`
 
 ---
 
@@ -32,31 +51,61 @@ Supporting infrastructure:
 
 ![Data Transform Pipeline](docs/diagrams/transform.jpg)
 
-Data flows through a **medallion architecture** with three layers:
+Data flows through a medallion architecture with three layers.
 
-**Bronze** stores raw data exactly as fetched. OHLCV prices, company metadata, valuation signals, quarterly fundamentals, and real-time pulse snapshots all land here unmodified. If something goes wrong downstream, bronze is the source of truth to replay from.
+**Bronze**
 
-**Silver** is the cleaned layer. OHLCV prices are gap-filled against exchange trading calendars. Company dimensions are tracked with SCD Type 2, preserving full history of sector reclassifications or name changes. Daily and quarterly signals are upserted so silver always holds the latest view.
+- Raw data is stored exactly as fetched: prices, company metadata, valuation signals, quarterly fundamentals and pulse snapshots.
+- If a later step fails, the data is replayed from this layer.
 
-**Gold** is where analytics happen. Daily scores rank each stock on relative value (z-scored PE, PB, EV/EBITDA), momentum (RSI, moving average crossovers) and sentiment (analyst target upside). Quarterly scores cover quality (margins, ROE, free cash flow), financial health (leverage, liquidity, cash burn) and governance (ISS risk scores). Index performance aggregates cap-weighted returns with rolling windows.
+**Silver**
+
+- Prices are gap-filled against the exchange trading calendars.
+- Company dimensions are tracked with SCD Type 2, which preserves the history of sector and name changes.
+- Daily and quarterly signals are upserted, so the layer always holds the latest view.
+
+**Gold**
+
+- Daily scores rank each stock on relative value (z-scored PE, PB and EV/EBITDA), momentum (RSI and moving average crossovers) and sentiment (analyst target upside).
+- Quarterly scores cover quality (margins, ROE and free cash flow), financial health (debt, liquidity and cash burn) and governance (ISS risk scores).
+- Index performance aggregates cap-weighted returns with rolling windows.
 
 The pipeline runs in **16 ordered steps**, from fetching raw data to computing gold-layer scores. Airflow triggers the full sequence three times daily (after Asian, European and US market closes), with lighter jobs running hourly (active ticker discovery) and every five minutes (real-time pulse snapshots).
 
-For the full schema reference, transform logic and table-by-table documentation:
-**[Medallion Architecture Guide](docs/guides/medallion.md)** |
-**[Ingestion Guide](docs/guides/ingestion.md)**
+Two guides give the details:
+
+- [Medallion Architecture Guide](docs/guides/medallion.md): schema reference, transform logic and tables
+- [Ingestion Guide](docs/guides/ingestion.md): fetchers, loaders and the 16 steps
 
 ---
 
 ## Dashboard
 
-The web dashboard is a Blazor Server application running on Cloud Run. It reads exclusively from the gold layer and presents three main views:
+The web dashboard is a Blazor Server application running on Cloud Run. It reads only from the gold layer and presents three main views.
 
-- **Overview** — Index-level performance cards, sector heatmaps, top and bottom movers. Designed for a quick scan across all three regions.
-- **Stock explorer** — Drill into any stock: daily and quarterly scores, price charts, fundamental metrics, health flags. Compare across sectors with z-score distributions.
-- **Pulse (live)** — Real-time board showing the most active stocks across all indices, updated every five minutes via SignalR WebSockets. Volume surges, price ranges, and intraday quotes.
+**Overview**
 
-> **C#/Blazor vs React/JS** Blazor Server renders on the backend and pushes UI diffs over a WebSocket. This eliminates the need for a separate API layer: the dashboard queries SQL directly through Entity Framework repositories. For a data-heavy, read-mostly application with a small number of concurrent users, this approach reduces complexity significantly. The trade-off is that it requires a persistent connection per user, which would not scale to thousands of simultaneous sessions. For this use case, it is perfectly acceptable. The .NET ecosystem also provides strong typing end-to-end, from SQL models to Razor components, which catches data contract issues at compile time rather than at runtime.
+- Index performance cards
+- Sector heatmaps
+- Largest gains and losses across the three regions
+
+**Stock explorer**
+
+- Daily and quarterly scores of a stock
+- Price charts and fundamental metrics
+- Health warnings
+- Comparison across sectors with z-score distributions
+
+**Pulse (live)**
+
+- The most active stocks across all indices, updated every five minutes through SignalR
+- Volume surges, price ranges and intraday quotes
+
+### The choice of Blazor Server
+
+Blazor Server renders on the backend and sends interface changes over a WebSocket. The dashboard queries SQL directly through Entity Framework repositories, so it needs no separate API layer. For an application that mostly reads data and has few concurrent users, this reduces the amount of code to maintain.
+
+The trade-off is one persistent connection per user, which would not scale to thousands of simultaneous sessions. The .NET ecosystem also provides strong typing from the SQL models to the Razor components, so data contract errors appear at compile time.
 
 ---
 
@@ -64,15 +113,18 @@ The web dashboard is a Blazor Server application running on Cloud Run. It reads 
 
 ![Airflow DAGs](docs/images/airflow_dags.png)
 
-Apache Airflow runs on a dedicated GCE VM (e2-medium, Container-Optimized OS) with LocalExecutor and PostgreSQL for metadata storage. Four Docker containers: webserver, scheduler, triggerer, and postgres.
+Apache Airflow runs on a dedicated GCE VM (e2-medium, Container-Optimized OS) with LocalExecutor and PostgreSQL for metadata storage. It uses four Docker containers:
 
-Three DAGs handle the workload:
+- webserver
+- scheduler
+- triggerer
+- postgres
 
-| DAG | Schedule | Scope |
-|-----|----------|-------|
-| `stoxx_daily` | 09:00, 17:00, 22:00 UTC (Mon-Fri) | Full pipeline: ingest + score (5 task groups) |
-| `stoxx_tickers` | Hourly (Mon-Fri) | Active ticker discovery |
-| `stoxx_pulse` | Every 5 minutes (Mon-Fri) | Real-time pulse snapshots |
+Three DAGs handle the workload, from Monday to Friday:
+
+- `stoxx_daily`: full pipeline, at 09:00, 17:00 and 22:00 UTC
+- `stoxx_tickers`: discovery of the active tickers, every hour
+- `stoxx_pulse`: pulse snapshots, every 5 minutes
 
 All DAGs use `CloudRunExecuteJobOperator` to trigger the pipeline as a Cloud Run job. Airflow itself does not run any data processing; it only schedules and monitors. This decouples scheduling from execution and keeps the VM lightweight.
 
@@ -84,15 +136,15 @@ The `stoxx_daily` DAG decomposes the pipeline into 5 task groups, each spawning 
 
 | Task | Steps | Depends on |
 |------|-------|------------|
-| `ohlcv` | 1, 2, 3 | — |
-| `signals_daily` | 4, 5, 8 | — |
-| `signals_quarterly` | 6, 7, 9 | — |
+| `ohlcv` | 1, 2, 3 | none |
+| `signals_daily` | 4, 5, 8 | none |
+| `signals_quarterly` | 6, 7, 9 | none |
 | `gold_scores` | 14, 15 | `ohlcv`, `signals_daily`, `signals_quarterly` |
 | `gold_performance` | 16 | `gold_scores` |
 
 This granularity provides per-group visibility in the Airflow UI, allows individual task retries on failure, and reduces end-to-end runtime through parallel execution.
 
-**[Airflow Guide](docs/guides/airflow.md)**
+Details: [Airflow Guide](docs/guides/airflow.md)
 
 ---
 
@@ -100,17 +152,26 @@ This granularity provides per-group visibility in the Airflow UI, allows individ
 
 ![Datadog Architecture](docs/diagrams/observability.jpg)
 
-Observability is handled by Datadog with three pillars:
+Datadog receives three kinds of data.
 
-**Metrics** are collected by the Datadog Agent running as a container on the Airflow VM. CPU, memory, disk, and container-level metrics flow into Datadog Infrastructure. A GCP integration (via a dedicated service account) pulls Cloud Run metrics.
+**Metrics**
 
-**Logs** are collected via Docker socket autodiscovery. The pipeline emits JSON-formatted logs with trace correlation IDs, making it possible to jump from a log line directly to the APM trace that produced it.
+- The Datadog Agent runs as a container on the Airflow VM and collects CPU, memory, disk and container metrics.
+- A Google Cloud integration, with its own service account, reads the Cloud Run metrics.
 
-**Traces** are instrumented with `ddtrace`. Each of the 16 pipeline steps is a span, and SQL queries within each step are automatically traced. Cloud Run jobs send APM data to the Datadog Agent on the VM through a VPC firewall rule (port 8126).
+**Logs**
+
+- The agent collects the logs through Docker socket autodiscovery.
+- The pipeline writes JSON logs with trace identifiers, so a log line leads to the trace that produced it.
+
+**Traces**
+
+- The pipeline is instrumented with `ddtrace`: each of the 16 steps is a span, and the SQL queries of each step are traced.
+- Cloud Run jobs send their traces to the agent on the VM through a VPC firewall rule, on port 8126.
 
 The entire Datadog integration is opt-in. Setting `dd_api_key = ""` in Terraform disables all observability resources in a single apply.
 
-**[Datadog Guide](docs/guides/datadog.md)**
+Details: [Datadog Guide](docs/guides/datadog.md)
 
 ---
 
@@ -128,7 +189,7 @@ Cloud Run performs rolling updates: new instances are spun up before old ones ar
 
 Infrastructure is managed separately through Terraform. The `infra/` directory contains ~25 resources covering networking, compute, IAM, and secrets. Infrastructure changes are applied manually (`terraform apply`), not through CI, to maintain explicit control over production resources.
 
-**[Terraform Guide](docs/guides/terraform.md)**
+Details: [Terraform Guide](docs/guides/terraform.md)
 
 ---
 
@@ -144,7 +205,7 @@ The dashboard is the only public-facing surface. It runs on Cloud Run behind Goo
 
 ### Secrets management
 
-Database credentials are stored in **GCP Secret Manager** (`stoxx-db-password`) with automatic multi-region replication. The Cloud Run pipeline job accesses the password at runtime through secret environment variable injection — only the `stoxx-pipeline` service account holds the `secretmanager.secretAccessor` role for this secret. The dashboard receives the connection string (including password) as a plain environment variable set via Terraform, scoped to its own service account.
+Database credentials are stored in **GCP Secret Manager** (`stoxx-db-password`) with automatic multi-region replication. The Cloud Run pipeline job accesses the password at runtime through secret environment variable injection, and only the `stoxx-pipeline` service account holds the `secretmanager.secretAccessor` role for this secret. The dashboard receives the connection string (including password) as a plain environment variable set via Terraform, scoped to its own service account.
 
 CI/CD authentication uses a dedicated `stoxx-ci` service account whose JSON key is stored as a GitHub Actions secret (`GCP_SA_KEY`). This account has only the minimum roles needed: `artifactregistry.writer` to push images and `run.developer` to update deployments. It cannot access the database, secrets, or networking resources.
 
@@ -152,15 +213,32 @@ The Datadog API key is stored in Secret Manager and injected into the pipeline C
 
 ### IAM & least privilege
 
-Each workload runs under its own service account with scoped roles:
+Each workload runs under its own service account with scoped roles.
 
-| Service account | Roles | Purpose |
-|----------------|-------|---------|
-| `stoxx-pipeline` | `secretmanager.secretAccessor` | Pipeline DB + Datadog secret access |
-| `stoxx-dashboard` | `secretmanager.secretAccessor` | Dashboard DB secret access |
-| `stoxx-airflow` | `run.invoker`, `run.developer`, `logging.viewer` | Trigger Cloud Run jobs |
-| `stoxx-ci` | `artifactregistry.writer`, `run.developer`, `iam.serviceAccountUser` | CI/CD deployments |
-| `stoxx-datadog` | `monitoring.viewer`, `compute.viewer`, `cloudasset.viewer` | Read-only GCP metrics |
+**`stoxx-pipeline`**
+
+- Role: `secretmanager.secretAccessor`
+- Use: access to the database and Datadog secrets
+
+**`stoxx-dashboard`**
+
+- Role: `secretmanager.secretAccessor`
+- Use: access to the database secret
+
+**`stoxx-airflow`**
+
+- Roles: `run.invoker`, `run.developer`, `logging.viewer`
+- Use: triggering the Cloud Run jobs
+
+**`stoxx-ci`**
+
+- Roles: `artifactregistry.writer`, `run.developer`, `iam.serviceAccountUser`
+- Use: deployments from GitHub Actions
+
+**`stoxx-datadog`**
+
+- Roles: `monitoring.viewer`, `compute.viewer`, `cloudasset.viewer`
+- Use: reading the Google Cloud metrics
 
 No service account has `editor` or `owner` roles. The CI account can assume pipeline and dashboard identities only for deployment (via `serviceAccountUser`), not for data access.
 
@@ -170,13 +248,22 @@ No service account has `editor` or `owner` roles. The CI account can assume pipe
 
 ### Idempotency
 
-Every loader and transform is designed to be safely rerunnable. The pipeline uses three idempotency strategies depending on the data characteristics:
+Every loader and transform is designed to be safely rerunnable. The pipeline uses three strategies, depending on the data.
 
-**Merge on composite key** — OHLCV prices check for existing `(symbol, date)` pairs before inserting. Duplicate runs skip already-loaded rows. Commits happen in batches of 5,000-10,000 rows to bound memory usage while maintaining throughput.
+**Merge on composite key**
 
-**Truncate-per-index and reload** — Volatile data like daily signals and pulse snapshots delete all rows for a given index, then insert the fresh snapshot in a single transaction. This guarantees the table always reflects the latest fetch without partial state.
+- OHLCV loaders check for existing `(symbol, date)` pairs before inserting, so a repeated run skips the rows already loaded.
+- Commits happen in batches of 5,000 to 10,000 rows, which limits memory use.
 
-**Upsert with change detection** — Silver-layer transforms pre-load existing rows into memory, compare values, and execute insert/update/skip decisions per row. Unchanged rows are not touched, which avoids unnecessary write amplification and keeps audit trails clean.
+**Truncate per index and reload**
+
+- For volatile data such as daily signals, the loader deletes all rows of an index and inserts the new snapshot in a single transaction.
+- The table therefore always reflects the latest fetch, without a partial state.
+
+**Upsert with change detection**
+
+- Silver transforms load the existing rows into memory, compare the values and decide row by row: insert, update or skip.
+- Unchanged rows are not touched, which avoids needless writes.
 
 ### Transactions & rollback
 
@@ -191,13 +278,15 @@ except Exception:
     log error and propagate
 ```
 
-Long-running transforms use periodic commits to avoid holding locks across millions of rows. If a failure occurs mid-batch, the rollback reverts only the uncommitted portion — previously committed batches are idempotent and will be skipped on re-run.
+Long-running transforms use periodic commits to avoid holding locks across millions of rows. If a failure occurs mid-batch, the rollback reverts only the uncommitted portion: previously committed batches are idempotent and will be skipped on re-run.
 
 ### Resilience & recovery
 
-The SQL Server VM runs on a GCE persistent SSD with daily snapshots for backup. The pipeline job is configured with `max_retries = 1` at the Cloud Run level, so a transient failure (OOM, network blip) triggers an automatic retry of the entire job. At the application level, per-index errors are caught and logged without stopping the pipeline — a failed index is skipped and the remaining indices continue. Subsequent scheduled runs recover naturally because every step is idempotent.
+The SQL Server VM runs on a GCE persistent SSD with daily snapshots for backup. The pipeline job is configured with `max_retries = 1` at the Cloud Run level, so a transient failure (OOM, network blip) triggers an automatic retry of the entire job. At the application level, per-index errors are caught and logged without stopping the pipeline: a failed index is skipped and the remaining indices continue. Subsequent scheduled runs recover naturally because every step is idempotent.
 
-> **Why not savepoints and two-phase commits** The data volume is moderate and the pipeline runs frequently (three times daily). If a transform fails, the cost of re-running the entire step from bronze is low — typically under a minute. Adding savepoint complexity for sub-transaction recovery is not worth it when idempotent re-execution achieves the same result with simpler code.
+### Savepoints and two-phase commits
+
+The pipeline uses neither. The data volume is moderate and the pipeline runs three times a day. If a transform fails, running the whole step again from bronze typically takes under a minute. Idempotent steps reach the same result as savepoints, with simpler code.
 
 ---
 
@@ -207,8 +296,8 @@ Running in GCP europe-west1:
 
 | Resource | Monthly cost |
 |----------|-------------|
-| GCE VM — SQL Server (e2-medium, 30 GB SSD) | ~$25 |
-| GCE VM — Airflow (e2-medium, 20 GB) | ~$25 |
+| Compute Engine VM for SQL Server (e2-medium, 30 GB SSD) | ~$25 |
+| Compute Engine VM for Airflow (e2-medium, 20 GB) | ~$25 |
 | Cloud Run + Artifact Registry | ~$1-5 |
 | Datadog (optional, after trial) | ~$50-80 |
 | **Total** | **~$50-130/month** |
@@ -245,11 +334,41 @@ utils/                 Pipeline orchestrator, config, logging
 
 ## Guides
 
-| Guide | Content |
-|-------|---------|
-| [Medallion Architecture](docs/guides/medallion.md) | Database schema, table contracts, transform logic, z-score computation |
-| [Ingestion Pipeline](docs/guides/ingestion.md) | Fetcher mechanics, loader patterns, 16-step pipeline walkthrough |
-| [Airflow Setup](docs/guides/airflow.md) | VM configuration, DAG schedules, container architecture, debugging |
-| [Terraform Infrastructure](docs/guides/terraform.md) | GCP resources, networking, IAM, secrets, cost breakdown |
-| [Datadog Observability](docs/guides/datadog.md) | Agent setup, APM instrumentation, log correlation, GCP integration |
-| [DB Migration](db/migration/DB_Migration_Guide.md) | Cloud SQL to VM migration: 6-step guide with scripts and troubleshooting |
+**[Medallion Architecture](docs/guides/medallion.md)**
+
+- Database schema
+- Table contracts
+- Transform logic
+- Z-score computation
+
+**[Ingestion Pipeline](docs/guides/ingestion.md)**
+
+- Fetcher mechanics
+- Loader patterns
+- 16-step pipeline walkthrough
+
+**[Airflow Setup](docs/guides/airflow.md)**
+
+- VM configuration
+- DAG schedules
+- Container architecture
+- Debugging
+
+**[Terraform Infrastructure](docs/guides/terraform.md)**
+
+- GCP resources
+- Networking
+- IAM
+- Secrets
+- Cost breakdown
+
+**[Datadog Observability](docs/guides/datadog.md)**
+
+- Agent setup
+- APM instrumentation
+- Log correlation
+- GCP integration
+
+**[DB Migration](db/migration/DB_Migration_Guide.md)**
+
+- Cloud SQL to VM migration: 6-step guide with scripts and troubleshooting
